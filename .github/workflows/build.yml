@@ -86,6 +86,9 @@ jobs:
             dist/*.zip
             dist/*.dmg
             dist/*.tar.gz
+          # Файлы нужны только задаче release (она кладёт их в GitHub Release),
+          # поэтому храним сутки, а не 90 дней — иначе забивается квота Actions storage.
+          retention-days: 1
 
   release:
     needs: [version, build]
