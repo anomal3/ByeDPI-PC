@@ -132,14 +132,34 @@ public static class UpdateService
         var pid = Environment.ProcessId;
         if (OperatingSystem.IsWindows())
         {
+            // Копируем по файлу и пропускаем неизменённые: драйвер WinDivert64.sys остаётся загруженным
+            // после закрытия winws (до перезагрузки), и его файл заблокирован. Копирование папки целиком
+            // спотыкалось об него и не заменяло ничего, программа перезапускалась в старой версии.
             var script = Path.Combine(work, "update.ps1");
+            var logFile = Path.Combine(AppPaths.LogsDir, "update.log");
             File.WriteAllText(script, $$"""
                 $ErrorActionPreference = 'Continue'
+                $src = '{{Esc(newRoot)}}'; $dst = '{{Esc(appDir)}}'; $log = '{{Esc(logFile)}}'
+                function L($m) { try { "$(Get-Date -Format s) $m" | Add-Content -LiteralPath $log -Encoding UTF8 } catch {} }
                 while (Get-Process -Id {{pid}} -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 400 }
                 Start-Sleep -Seconds 1
-                for ($i = 0; $i -lt 5; $i++) {
-                    try { Copy-Item -Path '{{Esc(newRoot)}}\*' -Destination '{{Esc(appDir)}}' -Recurse -Force -ErrorAction Stop; break }
-                    catch { Start-Sleep -Seconds 2 }
+                $src = (Get-Item -LiteralPath $src).FullName.TrimEnd('\')
+                $files = Get-ChildItem -LiteralPath $src -Recurse -File
+                for ($try = 0; $try -lt 5; $try++) {
+                    $failed = @()
+                    foreach ($f in $files) {
+                        $rel = $f.FullName.Substring($src.Length).TrimStart('\')
+                        $to = Join-Path $dst $rel
+                        if ((Test-Path -LiteralPath $to) -and (Get-Item -LiteralPath $to).Length -eq $f.Length -and
+                            (Get-FileHash -LiteralPath $to).Hash -eq (Get-FileHash -LiteralPath $f.FullName).Hash) { continue }
+                        try {
+                            New-Item -ItemType Directory -Force -Path (Split-Path $to) | Out-Null
+                            Copy-Item -LiteralPath $f.FullName -Destination $to -Force -ErrorAction Stop
+                        } catch { $failed += "$rel : $($_.Exception.Message)" }
+                    }
+                    if ($failed.Count -eq 0) { L 'Обновление установлено'; break }
+                    L ("Не удалось заменить ({0}): {1}" -f ($try + 1), ($failed -join '; '))
+                    Start-Sleep -Seconds 2
                 }
                 Start-Process -FilePath '{{Esc(exe)}}'
                 Start-Sleep -Seconds 2
