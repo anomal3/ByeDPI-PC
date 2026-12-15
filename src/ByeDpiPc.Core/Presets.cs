@@ -117,6 +117,14 @@ public static class Presets
             foreach (var p in s.EngineStrategies(EngineKind.ByeDpi).Where(x => x.Name == yt.Name && x.Arguments == ProvenStrategies[1]))
                 p.Arguments = yt.Arguments;
         }
+        if (s.SchemaVersion < 5)
+        {
+            // 1.2.2 → 1.2.3: подбор zapret проверял видеоузел на IP центрального redirector, а не на кэше Google
+            // у провайдера, и принимал стратегии, при которых видео не грузится. Запомненный подбор сбрасываем:
+            // при подключении стратегия будет проверена заново на настоящем видеоузле.
+            s.SchemaVersion = 5;
+            s.Tuned.RemoveAll(t => t.Engine == EngineKind.Zapret);
+        }
         if (s.TestSites.Count == 0)
             s.TestSites.AddRange(LoadTestSites());
 

@@ -10,7 +10,8 @@ namespace ByeDpiPc.Core.Testing;
 /// и через ту же стратегию обхода не проходит, хотя Chrome и системный curl открывают сайт. Поэтому
 /// проверять надо клиентом, похожим на браузер: так подбор видит ровно то, что увидит пользователь.
 /// Для видеоузлов YouTube (rrN---sn-….googlevideo.com) провайдеры блокируют отдельно от сайта: сайт и картинки
-/// открываются, а видео нет. Такой узел проверяется через --resolve на IP redirector.googlevideo.com.
+/// открываются, а видео нет. Такой узел берётся со страницы ролика и проверяется по его настоящему адресу;
+/// только если страница не открылась, имя проверяется через --resolve на IP redirector.googlevideo.com.
 /// </summary>
 public static class CurlProbe
 {
@@ -63,11 +64,14 @@ public static class CurlProbe
         args.AddRange(PlatformArgs);
 
         string url;
-        // Через обход проверяем настоящий видеоузел провайдера (адрес берётся со страницы видео):
-        // фиктивное имя на IP Google проходит даже через стратегии, при которых видео не грузится.
-        if (IsVideoNode(site) && socksPort != null && await FindRealNodeAsync(socksPort.Value, ct) is { } real)
+        // Проверяем настоящий видеоузел провайдера (адрес берётся со страницы видео): часто это кэш Google
+        // в сети провайдера, и блокируют его иначе, чем центральные адреса. Фиктивное имя на IP redirector
+        // проходит даже через стратегии, при которых видео не грузится. Для zapret (socksPort == null)
+        // страница и узел открываются напрямую: winws обрабатывает трафик самого curl.
+        if (IsVideoNode(site) && await FindRealNodeAsync(socksPort, ct) is { } real)
         {
-            args.AddRange(new[] { "-k", "--socks5-hostname", $"127.0.0.1:{socksPort}" });
+            args.Add("-k");
+            if (socksPort != null) args.AddRange(new[] { "--socks5-hostname", $"127.0.0.1:{socksPort}" });
             url = $"https://{real}/";
             args.Add(url);
             var (e, c) = await RunAsync(args, timeout + TimeSpan.FromSeconds(3), ct);
@@ -115,10 +119,11 @@ public static class CurlProbe
     private static DateTime _cachedAt;
 
     /// <summary>
-    /// Ищет живой видеоузел (rrN---sn-….googlevideo.com) на странице ролика, скачанной через SOCKS-порт.
-    /// Результат кэшируется на 30 минут. Если страница не открылась, возвращает null: стратегия и так негодная.
+    /// Ищет живой видеоузел (rrN---sn-….googlevideo.com) на странице ролика, скачанной через SOCKS-порт
+    /// (или напрямую, если порта нет — движок zapret). Результат кэшируется на 30 минут.
+    /// Если страница не открылась, возвращает null: стратегия и так негодная.
     /// </summary>
-    internal static async Task<string?> FindRealNodeAsync(int socksPort, CancellationToken ct)
+    internal static async Task<string?> FindRealNodeAsync(int? socksPort, CancellationToken ct)
     {
         if (_cachedNode != null && DateTime.UtcNow - _cachedAt < TimeSpan.FromMinutes(30)) return _cachedNode;
         await DiscoveryLock.WaitAsync(ct);
@@ -134,9 +139,13 @@ public static class CurlProbe
                 "-sS", "-m", "12", "--connect-timeout", "6", "-L",
                 "-A", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36",
                 "-H", "Accept-Language: en", "-b", "CONSENT=YES+1; SOCS=CAI",
-                "--socks5-hostname", $"127.0.0.1:{socksPort}",
                 "https://www.youtube.com/watch?v=jNQXAC9IVRw",
             }) psi.ArgumentList.Add(a);
+            if (socksPort != null)
+            {
+                psi.ArgumentList.Add("--socks5-hostname");
+                psi.ArgumentList.Add($"127.0.0.1:{socksPort}");
+            }
             foreach (var a in PlatformArgs) psi.ArgumentList.Add(a);
             using var proc = Process.Start(psi);
             if (proc == null) return null;

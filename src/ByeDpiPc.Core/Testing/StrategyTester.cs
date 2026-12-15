@@ -110,7 +110,11 @@ public sealed class StrategyTester
         {
             var hosts = Path.Combine(AppPaths.RuntimeDir, "zapret", "test-hosts.txt");
             Directory.CreateDirectory(Path.GetDirectoryName(hosts)!);
-            await File.WriteAllLinesAsync(hosts, sites.Select(s => Routing.RoutePlan.NormalizeDomain(s) ?? s), ct);
+            // Видеоузел проверяется по настоящему имени со страницы ролика (rrN---sn-<узел провайдера>),
+            // поэтому в список winws идёт весь googlevideo.com, а не имя из списка сайтов.
+            await File.WriteAllLinesAsync(hosts, sites
+                .Select(s => CurlProbe.IsVideoNode(s) ? "googlevideo.com" : Routing.RoutePlan.NormalizeDomain(s) ?? s)
+                .Distinct(), ct);
             await winws.StartAsync(ZapretCommand.BuildForTest(args, hosts, googleArgs), ct, log: false);
             using var checker = new SiteChecker(null, Timeout);
             Fill(result, await checker.CheckAllAsync(sites, SiteConcurrency * 2, ct));
